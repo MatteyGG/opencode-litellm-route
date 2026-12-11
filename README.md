@@ -4,7 +4,7 @@ Shows which LiteLLM deployment handled the latest primary model request in
 each OpenCode terminal session. It keeps your existing provider and routing
 configuration in place.
 
-![OpenCode shows the selected alias, backup deployment, and fallback notification](docs/fallback.png)
+![OpenCode shows the actual backup model in its existing prompt footer](docs/fallback.png)
 
 ## Install
 
@@ -41,11 +41,13 @@ No separate credential is configured in the plugin. The plugin observes
 successful HTTP responses without reading their bodies. A route observed at
 response headers does not imply that the entire stream completed.
 
-The line above the composer shows the latest observed route for the selected
-model in that session. A fallback notification appears when the gateway
-reports a fallback to a different deployment, or when the latest response
-starts using fallback. Repeated fallback responses to the same deployment do
-not repeat the notification. Route state is in memory.
+The existing prompt footer shows the short name of the latest observed
+deployment for the selected model in the current session. On fallback it uses
+the `fallback:` prefix. The indicator stays out of shell mode. Route state is
+in memory and belongs to the session, not to an individual message.
+
+OpenCode 2.5.1 has no public per-message footer slot. Displaying the route under
+each assistant response is tracked in [OpenCode #46268](https://github.com/anomalyco/opencode/issues/46268).
 
 The plugin uses LiteLLM's `x-litellm-model-id` and
 `x-litellm-attempted-fallbacks` response headers. If your reverse proxy strips
@@ -62,12 +64,11 @@ npm run check
 
 | Action | Expected visible result | Platform | Evidence |
 | --- | --- | --- | --- |
-| Send a request through the primary deployment | The composer shows the alias and actual deployment name | OpenCode TUI on Linux | Terminal capture after sending a prompt |
-| Send a request through the same alias when primary fails | The composer shows the replacement and fallback count; the active session receives a toast | OpenCode TUI on Linux | Terminal capture of fallback and gateway request sequence |
-| Open another session | The previous session's route is not displayed | OpenCode TUI on Linux | Terminal capture after opening a fresh session |
+| Send a request through the primary deployment | The existing prompt footer shows the actual model on one line | OpenCode TUI on Linux | Terminal capture after sending a prompt |
+| Receive a response served by a fallback | The prompt footer shows the actual model and `fallback`; no toast or separate line above the prompt appears | OpenCode TUI on Linux | Terminal capture of a fallback |
+| Open another session or switch to shell input | The route is hidden and the normal controls remain available | OpenCode TUI on Linux | Terminal capture after switching |
 
-Verified on OpenCode 2.5.1 and LiteLLM 1.113.1 with an isolated gateway and
-synthetic upstreams. The forced fallback returned HTTP 429 from the primary,
-then HTTP 200 from the backup. The route and notification were visible in
-the TUI. A separate live streaming request through LiteLLM and OpenRouter
-also displayed the actual upstream.
+The prompt-footer layout was verified in OpenCode 2.5.1 on Linux with a
+synthetic streaming gateway that supplies LiteLLM's headers. Routing metadata
+was previously verified through LiteLLM 1.113.1 against a live OpenRouter
+deployment and against an isolated gateway with a forced HTTP 429 fallback.

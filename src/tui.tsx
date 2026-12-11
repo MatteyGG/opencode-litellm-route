@@ -2,7 +2,7 @@ import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import { RouteRpc, type Route } from "./rpc"
 
-const label = (route: Route) => route.upstream ?? `deployment ${route.deploymentID}`
+const label = (route: Route) => route.upstream?.split("/").at(-1) ?? route.deploymentID.slice(0, 8)
 
 function RouteStatus(props: { sessionID: string }) {
   const context = usePlugin()
@@ -26,16 +26,7 @@ function RouteStatus(props: { sessionID: string }) {
       const route = data as Route
       if (route.sessionID !== sessionID) return
       received = true
-      const previous = latest()
       setLatest(route)
-      const current = context.ui.router.current()
-      if (current.type !== "session" || current.sessionID !== sessionID || !matchesSelection(route)) return
-      if (route.fallbacks && (route.deploymentID !== previous?.deploymentID || !previous.fallbacks)) {
-        const from = previous?.alias === route.alias && previous.deploymentID !== route.deploymentID
-          ? label(previous)
-          : route.alias
-        context.ui.toast.show({ title: "LiteLLM fallback", message: `${from} → ${label(route)}`, variant: "warning" })
-      }
     })
     void rpc.latest({ sessionID }).then((result) => {
       if (active && !received) setLatest((result as { route?: Route }).route)
@@ -49,8 +40,8 @@ function RouteStatus(props: { sessionID: string }) {
   return (
     <Show when={visibleRoute()}>
       {(route) => (
-        <text fg={context.theme.text.base}>
-          LiteLLM: {route().alias} → {label(route())}{route().fallbacks ? ` · fallback ×${route().fallbacks}` : ""}
+        <text fg={context.theme.text.muted} flexShrink={1} minWidth={0} maxWidth={32} wrapMode="none" truncate>
+          {route().fallbacks ? "fallback: " : "→ "}{label(route())}
         </text>
       )}
     </Show>
@@ -61,8 +52,12 @@ export default Plugin.define({
   id: "litellm-route",
   setup(context) {
     return context.ui.slot({
-      append: "session.composer.top",
-      render: (props) => <RouteStatus sessionID={props.sessionID} />,
+      append: "prompt.footer.status",
+      render: (props) => (
+        <Show when={props.mode === "normal" && props.sessionID} keyed>
+          {(sessionID) => <RouteStatus sessionID={sessionID} />}
+        </Show>
+      ),
     })
   },
 })
