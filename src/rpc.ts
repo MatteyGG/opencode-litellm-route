@@ -1,25 +1,41 @@
 import { Rpc } from "@opencode/plugin/rpc"
 
-export type Route = {
-  sessionID: string
-  providerID: string
-  alias: string
+export type Deployment = {
   deploymentID: string
   upstream?: string
-  fallbacks?: number
 }
+
+export type Route = {
+  agent: string
+  deployment: Deployment
+  previous?: Deployment
+  fallback: boolean
+}
+
+export type LatestRoute = {
+  sessionID: string
+  route?: Route
+}
+
+const deploymentSchema = {
+  type: "object",
+  properties: {
+    deploymentID: { type: "string" },
+    upstream: { type: "string" },
+  },
+  required: ["deploymentID"],
+  additionalProperties: false,
+} as const
 
 const routeSchema = {
   type: "object",
   properties: {
-    sessionID: { type: "string" },
-    providerID: { type: "string" },
-    alias: { type: "string" },
-    deploymentID: { type: "string" },
-    upstream: { type: "string" },
-    fallbacks: { type: "integer", minimum: 0 },
+    agent: { type: "string" },
+    deployment: deploymentSchema,
+    previous: deploymentSchema,
+    fallback: { type: "boolean" },
   },
-  required: ["sessionID", "providerID", "alias", "deploymentID"],
+  required: ["agent", "deployment", "fallback"],
   additionalProperties: false,
 } as const
 
@@ -40,6 +56,13 @@ export const RouteRpc = Rpc.define({
     },
   },
   events: {
-    observed: { schema: routeSchema },
+    completed: {
+      schema: {
+        type: "object",
+        properties: { sessionID: { type: "string" }, route: routeSchema },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+    },
   },
 })

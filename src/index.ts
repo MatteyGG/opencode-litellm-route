@@ -41,6 +41,7 @@ export default Plugin.define({
     const modelInfo = new URL("model/info", gateway)
     const endpoints = new Set(["chat/completions", "responses"].map((path) => new URL(path, gateway).href))
     const recent = new Map<string, Route>()
+    const inProgress = new Map<string, Route>()
 
     const rpc = await ctx.rpc.register(RouteRpc, {
       latest: async (input) => {
@@ -48,6 +49,30 @@ export default Plugin.define({
         return route ? { route } : {}
       },
     })
+
+    const observer = new AbortController()
+    const completions = ctx.event.subscribe({
+      types: ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"],
+      signal: observer.signal,
+    })
+    void (async () => {
+      for await (const event of completions) {
+        const { sessionID } = event.data
+        const route = inProgress.get(sessionID)
+        inProgress.delete(sessionID)
+        if (event.type !== "session.execution.succeeded") continue
+
+        const hadRoute = recent.delete(sessionID)
+        if (!route && !hadRoute) continue
+        if (route) recent.set(sessionID, route)
+        if (recent.size > 512) recent.delete(recent.keys().next().value!)
+        try {
+          await rpc.events.emit("completed", route ? { sessionID, route } : { sessionID })
+        } catch {
+          // The most recent route is still available via RPC.
+        }
+      }
+    })().catch(() => {})
 
     await ctx.session.hook("http.response", async (event) => {
       if (event.kind !== "primary" || !event.response.ok) return
@@ -58,24 +83,17 @@ export default Plugin.define({
       const deploymentID = event.response.headers.get("x-litellm-model-id")
       if (!deploymentID) return
       const count = event.response.headers.get("x-litellm-attempted-fallbacks")
-      const fallbacks = count !== null && /^\d+$/.test(count) ? Number(count) : undefined
       const upstream = await lookupUpstream(modelInfo, event.request, deploymentID)
-      const route: Route = {
-        sessionID: event.sessionID,
-        providerID,
-        alias: event.model.id,
-        deploymentID,
-        ...(upstream ? { upstream } : {}),
-        ...(Number.isSafeInteger(fallbacks) ? { fallbacks } : {}),
-      }
-      recent.delete(route.sessionID)
-      recent.set(route.sessionID, route)
-      if (recent.size > 512) recent.delete(recent.keys().next().value!)
-      try {
-        await rpc.events.emit("observed", route)
-      } catch {
-        // A telemetry failure must not break the model request.
-      }
+      const last = inProgress.get(event.sessionID)
+      const previous = last?.deployment.deploymentID === deploymentID ? last.previous : last?.deployment
+      inProgress.set(event.sessionID, {
+        agent: event.agent,
+        deployment: { deploymentID, ...(upstream ? { upstream } : {}) },
+        ...(previous ? { previous } : {}),
+        fallback: (last?.fallback ?? false) || (count !== null && /^\d+$/.test(count) && Number(count) > 0),
+      })
     }, { providerID })
+
+    return () => observer.abort()
   },
 })

@@ -1,20 +1,16 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
-import { RouteRpc, type Route } from "./rpc"
+import { RouteRpc, type Deployment, type LatestRoute, type Route } from "./rpc"
 
-const label = (route: Route) => route.upstream ?? `deployment ${route.deploymentID}`
+function label(deployment: Deployment) {
+  const model = deployment.upstream?.split("/").at(-1)?.replace(/:free$/, "")
+  return model ?? `deployment ${deployment.deploymentID.slice(0, 8)}`
+}
 
 function RouteStatus(props: { sessionID: string }) {
   const context = usePlugin()
-  const [latest, setLatest] = createSignal<Route>()
-  const matchesSelection = (route: Route) => {
-    const selected = context.ui.model.current()
-    return selected?.providerID === route.providerID && selected.modelID === route.alias
-  }
-  const visibleRoute = () => {
-    const route = latest()
-    return route?.sessionID === props.sessionID && matchesSelection(route) ? route : undefined
-  }
+  const [latest, setLatest] = createSignal<LatestRoute>()
+  const visibleRoute = () => latest()?.sessionID === props.sessionID ? latest()?.route : undefined
 
   createEffect(() => {
     const sessionID = props.sessionID
@@ -22,23 +18,21 @@ function RouteStatus(props: { sessionID: string }) {
     setLatest(undefined)
     let received = false
     let active = true
-    const stop = rpc.events.on("observed", ({ data }) => {
-      const route = data as Route
-      if (route.sessionID !== sessionID) return
+    const stop = rpc.events.on("completed", ({ data }) => {
+      const update = data as LatestRoute
+      if (update.sessionID !== sessionID) return
       received = true
-      const previous = latest()
-      setLatest(route)
+      const previous = latest()?.route
+      const route = update.route
+      setLatest(update)
       const current = context.ui.router.current()
-      if (current.type !== "session" || current.sessionID !== sessionID || !matchesSelection(route)) return
-      if (route.fallbacks && (route.deploymentID !== previous?.deploymentID || !previous.fallbacks)) {
-        const from = previous?.alias === route.alias && previous.deploymentID !== route.deploymentID
-          ? label(previous)
-          : route.alias
-        context.ui.toast.show({ title: "LiteLLM fallback", message: `${from} → ${label(route)}`, variant: "warning" })
+      if (!route?.fallback || current.type !== "session" || current.sessionID !== sessionID) return
+      if (!previous?.fallback || route.deployment.deploymentID !== previous.deployment.deploymentID) {
+        context.ui.toast.show({ title: "LiteLLM fallback", message: label(route.deployment), variant: "warning" })
       }
     })
     void rpc.latest({ sessionID }).then((result) => {
-      if (active && !received) setLatest((result as { route?: Route }).route)
+      if (active && !received) setLatest({ sessionID, route: (result as { route?: Route }).route })
     }).catch(() => {})
     onCleanup(() => {
       active = false
@@ -48,11 +42,18 @@ function RouteStatus(props: { sessionID: string }) {
 
   return (
     <Show when={visibleRoute()}>
-      {(route) => (
-        <text fg={context.theme.text.base}>
-          LiteLLM: {route().alias} → {label(route())}{route().fallbacks ? ` · fallback ×${route().fallbacks}` : ""}
-        </text>
-      )}
+      {(route) => {
+        const agent = () => route().agent.replace(/^./, (first) => first.toUpperCase())
+        const models = () => {
+          const { previous, deployment } = route()
+          return previous ? `${label(previous)} → ${label(deployment)}` : label(deployment)
+        }
+        return (
+          <text fg={context.theme.text.muted} height={1} wrapMode="none" truncate>
+            Last turn · {agent()} · {models()}{route().fallback ? " (fallback)" : ""}
+          </text>
+        )
+      }}
     </Show>
   )
 }

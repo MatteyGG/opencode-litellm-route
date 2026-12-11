@@ -1,10 +1,10 @@
 # LiteLLM Route for OpenCode
 
-Shows which LiteLLM deployment handled the latest primary model request in
+Shows the actual LiteLLM model for the last successfully completed turn in
 each OpenCode terminal session. It keeps your existing provider and routing
 configuration in place.
 
-![OpenCode shows the selected alias, backup deployment, and fallback notification](docs/fallback.png)
+![OpenCode shows an observed DeepSeek to Flint transition in the last turn](docs/fallback.png)
 
 ## Install
 
@@ -36,16 +36,17 @@ into your existing `plugins` array):
 
 Use the same provider ID and base URL as your OpenCode provider. The plugin
 uses the request's authorization header to read `/v1/model/info` on that same
-gateway. If the key lacks access, the widget shows the deployment ID instead.
+gateway. If the key lacks access, the widget shows a short deployment ID.
 No separate credential is configured in the plugin. The plugin observes
-successful HTTP responses without reading their bodies. A route observed at
-response headers does not imply that the entire stream completed.
+successful HTTP response headers without reading the bodies.
 
-The line above the composer shows the latest observed route for the selected
-model in that session. A fallback notification appears when the gateway
-reports a fallback to a different deployment, or when the latest response
-starts using fallback. Repeated fallback responses to the same deployment do
-not repeat the notification. Route state is in memory.
+The line above the composer updates when OpenCode completes a turn. It shows
+the agent and the final observed model in that turn. An arrow shows the most
+recent change between two observed models in the **same** turn; a fallback
+reported without an observed source model is labeled `(fallback)` without
+an arrow. A fallback notification remains available when fallback begins or
+its destination changes. Failed and interrupted turns leave the previous
+completed indicator in place. Route state is kept in memory per session.
 
 Displaying the route under each assistant response requires a per-message
 footer slot in OpenCode. That slot is tracked in
@@ -66,12 +67,14 @@ npm run check
 
 | Action | Expected visible result | Platform | Evidence |
 | --- | --- | --- | --- |
-| Send a request through the primary deployment | The composer shows the alias and actual deployment name | OpenCode TUI on Linux | Terminal capture after sending a prompt |
-| Send a request through the same alias when primary fails | The composer shows the replacement and fallback count; the active session receives a toast | OpenCode TUI on Linux | Terminal capture of fallback and gateway request sequence |
+| Complete a turn through the primary deployment | A compact line above the composer shows the agent and actual model | OpenCode TUI on Linux | Terminal capture after a completed turn |
+| Complete a turn served by a fallback | The indicator marks fallback without guessing the model that failed | OpenCode TUI on Linux | Terminal capture of a fallback |
+| Complete a tool-using turn served by two observed deployments | The indicator shows the latest observed transition within that turn | OpenCode TUI on Linux | Terminal capture after the final response |
 | Open another session | The previous session's route is not displayed | OpenCode TUI on Linux | Terminal capture after opening a fresh session |
 
-Verified on OpenCode 2.5.1 and LiteLLM 1.113.1 with an isolated gateway and
-synthetic upstreams. The forced fallback returned HTTP 429 from the primary,
-then HTTP 200 from the backup. The route and notification were visible in
-the TUI. A separate live streaming request through LiteLLM and OpenRouter
-also displayed the actual upstream.
+Verified in OpenCode 2.5.1 on Linux with a synthetic streaming gateway: the
+indicator kept the previous value during streaming, showed a fallback with
+no arrow when only the destination was known, displayed both models after a
+two-step turn with a tool call, and cleared in a new session. The response
+headers were also verified separately with LiteLLM 1.113.1 using OpenRouter
+and an isolated gateway with a forced HTTP 429 fallback.
